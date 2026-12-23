@@ -1,0 +1,121 @@
+<!DOCTYPE html>
+<html lang="ar" dir="rtl">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>BW - اللعبة</title>
+  <link rel="stylesheet" href="style.css" />
+</head>
+<body>
+  <div class="frame">
+    <h1 id="title">اللعبة</h1>
+    <div class="card"><div class="muted">سالفة الجولة</div><strong id="topic"></strong></div>
+    <button id="revealBtn" class="ghost">👁 اعرض دوري (خبّي شاشتك)</button>
+    <div id="role" class="card" hidden></div>
+    <div id="status" class="muted"></div>
+    <ul id="list"></ul>
+    <button id="hostBtn" hidden></button>
+    <a href="index.html" class="muted">خروج</a>
+  </div>
+
+  <!-- Firebase -->
+  <script src="https://www.gstatic.com/firebasejs/13.5.1/firebase-app-compat.js"></script>
+  <script src="https://www.gstatic.com/firebasejs/13.5.1/firebase-database-compat.js"></script>
+  <script src="config.js"></script>
+  <script src="topics.js"></script>
+  <script src="challenges.js"></script>
+  <script>
+    const code = new URLSearchParams(location.search).get("room");
+    let room = null;
+
+    $("revealBtn").onclick = () => ($("role").hidden = !$("role").hidden);
+
+    function item(text, onClick) {
+      const li = document.createElement("li");
+      if (onClick) {
+        const b = document.createElement("button");
+        b.className = "ghost";
+        b.textContent = text;
+        b.onclick = onClick;
+        li.append(b);
+      } else li.textContent = text;
+      return li;
+    }
+
+    function render(data) {
+      if (!data || !data.game) {
+        $("status").textContent = "الغرفة غير موجودة.";
+        return;
+      }
+      if (room && room.game.round !== data.game.round) $("role").hidden = true;
+      room = data;
+      const { game, players } = room;
+      const votes = room.votes || {};
+      const scores = room.scores || {};
+      const host = room.host === myId;
+      const playing = game.ids.includes(myId);
+      const name = (id) => players[id].name;
+
+      $("title").textContent = "الجولة " + game.round;
+      $("topic").textContent = game.topic;
+      $("revealBtn").hidden = !playing;
+      $("role").textContent = game.imposter === myId
+        ? "🕵️ أنت المحتال! تكليفك: " + game.challenge
+        : "🔎 أنت محقق. ركّز على التناقضات.";
+      $("list").replaceChildren();
+      $("hostBtn").hidden = !host;
+
+      if (game.phase === "talk") {
+        $("status").textContent = playing ? "سولفوا، وبعدها المضيف يفتح التصويت." : "انتظر الجولة الجاية.";
+        $("hostBtn").textContent = "افتح التصويت";
+      } else if (game.phase === "vote") {
+        $("status").textContent = (votes[myId] ? "صوّتك: " + name(votes[myId]) : "مين المحتال؟") +
+          " (" + Object.keys(votes).length + "/" + game.ids.length + ")";
+        if (playing && !votes[myId]) {
+          game.ids.filter((id) => id !== myId).forEach((id) =>
+            $("list").append(item(name(id), () => store.update(code, { ["votes/" + myId]: id }))));
+        }
+        $("hostBtn").textContent = "اكشف النتيجة الآن";
+        if (host && Object.keys(votes).length === game.ids.length) finish();
+      } else {
+        $("status").textContent = (game.caught ? "🎉 انكشف المحتال: " : "😈 فلت المحتال: ") + name(game.imposter) +
+          " — كان تكليفه: " + game.challenge;
+        game.ids.slice().sort((a, b) => (scores[b] || 0) - (scores[a] || 0))
+          .forEach((id) => $("list").append(item(name(id) + " : " + (scores[id] || 0) + " نقطة")));
+        $("hostBtn").textContent = "الجولة التالية";
+      }
+    }
+
+    function finish() {
+      const { game } = room;
+      const votes = room.votes || {};
+      const scores = { ...(room.scores || {}) };
+      const tally = {};
+      Object.values(votes).forEach((id) => (tally[id] = (tally[id] || 0) + 1));
+      const mine = tally[game.imposter] || 0;
+      // التعادل لصالح المحتال
+      const caught = mine > 0 && Object.entries(tally).every(([id, n]) => id === game.imposter || n < mine);
+      if (caught) {
+        game.ids.filter((id) => votes[id] === game.imposter)
+          .forEach((id) => (scores[id] = (scores[id] || 0) + 1));
+      } else scores[game.imposter] = (scores[game.imposter] || 0) + 2;
+      store.update(code, { scores, "game/phase": "result", "game/caught": caught });
+    }
+
+    $("hostBtn").onclick = () => {
+      const { phase, round } = room.game;
+      if (phase === "talk") store.update(code, { "game/phase": "vote", votes: null });
+      else if (phase === "vote") finish();
+      else {
+        const ids = Object.keys(room.players);
+        store.update(code, {
+          votes: null,
+          game: { phase: "talk", round: round + 1, ids, imposter: pick(ids), topic: pick(TOPICS), challenge: pick(IMPOSTER_CHALLENGES) }
+        });
+      }
+    };
+
+    store.watch(code, render);
+  </script>
+</body>
+</html>

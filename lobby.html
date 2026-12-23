@@ -1,0 +1,107 @@
+<!DOCTYPE html>
+<html lang="ar" dir="rtl">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>BW - الغرفة</title>
+  <link rel="stylesheet" href="style.css" />
+</head>
+<body>
+  <div class="frame">
+    <h1>الغرفة</h1>
+    <div id="joinBox" class="card">
+      <input id="name" placeholder="اسمك" maxlength="20" />
+      <br /><br />
+      <input id="code" placeholder="رمز الغرفة" maxlength="10" />
+      <br /><br />
+      <button id="joinBtn">دخول</button>
+    </div>
+    <div id="roomBox" hidden>
+      <div class="card"><div class="muted">رمز الغرفة، أرسله لربعك</div><div id="roomCode" class="big" dir="ltr"></div></div>
+      <br />
+      <ul id="players"></ul>
+      <br />
+      <button id="startBtn" hidden>ابدأ اللعبة</button>
+      <div id="wait" class="muted" hidden>ننتظر المضيف يبدأ...</div>
+    </div>
+    <div id="msg" class="muted"></div>
+    <a href="index.html" class="muted">رجوع للرئيسية</a>
+  </div>
+
+  <!-- Firebase -->
+  <script src="https://www.gstatic.com/firebasejs/13.5.1/firebase-app-compat.js"></script>
+  <script src="https://www.gstatic.com/firebasejs/13.5.1/firebase-database-compat.js"></script>
+  <script src="config.js"></script>
+  <script src="topics.js"></script>
+  <script src="challenges.js"></script>
+  <script>
+    const params = new URLSearchParams(location.search);
+    const isHost = params.get("host") === "1";
+    let code = "";
+    let players = {};
+
+    $("name").value = params.get("name") || "";
+    $("code").value = params.get("code") || "";
+    if (isHost) {
+      $("code").value = "BW-" + Math.floor(1000 + Math.random() * 9000);
+      $("code").readOnly = true;
+      $("joinBtn").textContent = "إنشاء الغرفة";
+    }
+    if (!store.online) $("msg").textContent = "وضع التجربة: يشتغل بين تبويبات نفس المتصفح فقط.";
+
+    $("joinBtn").onclick = async () => {
+      const name = $("name").value.trim();
+      code = $("code").value.trim().toUpperCase();
+      if (!name || !/^[A-Z0-9-]+$/.test(code)) {
+        $("msg").textContent = "اكتب اسمك ورمز صحيح (أحرف إنجليزية وأرقام).";
+        return;
+      }
+      try {
+        const room = await store.get(code);
+        if (!isHost && !room) {
+          $("msg").textContent = "ما لقينا غرفة بهذا الرمز.";
+          return;
+        }
+        const changes = { ["players/" + myId]: { name } };
+        if (isHost) changes.host = myId;
+        await store.update(code, changes);
+      } catch (e) {
+        $("msg").textContent = "تعذر الاتصال. تأكد من إعدادات Firebase.";
+        return;
+      }
+      $("joinBox").hidden = true;
+      $("roomBox").hidden = false;
+      $("roomCode").textContent = code;
+      store.watch(code, render);
+    };
+
+    function render(room) {
+      if (!room) return;
+      if (room.game) {
+        location.href = "game.html?room=" + code;
+        return;
+      }
+      players = room.players || {};
+      $("players").replaceChildren(...Object.entries(players).map(([id, p]) => {
+        const li = document.createElement("li");
+        li.textContent = p.name + (id === room.host ? " 👑" : "");
+        return li;
+      }));
+      const host = room.host === myId;
+      const count = Object.keys(players).length;
+      $("startBtn").hidden = !host;
+      $("wait").hidden = host;
+      $("startBtn").disabled = count < 3;
+      $("startBtn").textContent = count < 3 ? "تحتاجون 3 لاعبين على الأقل" : "ابدأ اللعبة";
+    }
+
+    $("startBtn").onclick = () => {
+      const ids = Object.keys(players);
+      store.update(code, {
+        votes: null,
+        game: { phase: "talk", round: 1, ids, imposter: pick(ids), topic: pick(TOPICS), challenge: pick(IMPOSTER_CHALLENGES) }
+      });
+    };
+  </script>
+</body>
+</html>
